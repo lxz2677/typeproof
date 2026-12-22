@@ -407,6 +407,8 @@ body {
   border: 1px solid #d4d4d8;
   color: #18181b;
   line-height: 1.35;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .tp-kcap.del {

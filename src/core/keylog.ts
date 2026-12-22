@@ -2,22 +2,49 @@ import type { KeyLogEntry, PasteExemptReason } from './types';
 
 export const MIN_PAUSE_LOG_SECONDS = 3;
 export const MAX_KEYLOG_ENTRIES = 240;
+export const MAX_KEY_RUN_LENGTH = 24;
+
+const SPECIAL_KEY_LABELS = new Set(['Space', 'Enter', 'Tab', 'Escape', 'IME']);
+const specialKeyEntries = new WeakSet<KeyLogEntry>();
+
+function isDefaultCoalescableLabel(label: string): boolean {
+  return label.length > 0 && !SPECIAL_KEY_LABELS.has(label) && !/\s/.test(label);
+}
 
 /**
  * Append an entry to the keystroke log with automatic rules:
  * - Consecutive deletions aggregate into a single `{ kind: 'del', count }` entry.
+ * - Consecutive printable non-space keystrokes coalesce into readable word/text tokens
+ *   without splitting words whose prefixes happen to match special key names (e.g. "Spaces", "Enterprise").
  * - Keeps at most `maxEntries` most recent items.
  */
 export function appendKeyLog(
   log: KeyLogEntry[],
   entry: KeyLogEntry,
   maxEntries: number = MAX_KEYLOG_ENTRIES,
+  options?: { coalesce?: boolean },
 ): void {
   if (entry.kind === 'del') {
     const last = log[log.length - 1];
     if (last && last.kind === 'del') {
       last.count += entry.count;
       return;
+    }
+  } else if (entry.kind === 'key') {
+    const canCoalesce = options?.coalesce ?? isDefaultCoalescableLabel(entry.label);
+    if (!canCoalesce) {
+      specialKeyEntries.add(entry);
+    } else {
+      const last = log[log.length - 1];
+      if (
+        last &&
+        last.kind === 'key' &&
+        !specialKeyEntries.has(last) &&
+        Array.from(last.label).length + Array.from(entry.label).length <= MAX_KEY_RUN_LENGTH
+      ) {
+        last.label += entry.label;
+        return;
+      }
     }
   }
 
@@ -66,16 +93,20 @@ export function formatKeyLabel(key: string, code: string): string {
   return key;
 }
 
-const IGNORED_KEYS = new Set([
-  'Shift',
+const PROCESS_IGNORED_CODES = new Set([
+  'ShiftLeft',
+  'ShiftRight',
+  'ControlLeft',
+  'ControlRight',
+  'AltLeft',
+  'AltRight',
+  'MetaLeft',
+  'MetaRight',
   'CapsLock',
-  'Tab',
+  'OSLeft',
+  'OSRight',
   'Escape',
-  'Control',
-  'Meta',
-  'Alt',
-  'AltGraph',
-  'OS',
+  'Tab',
   'ArrowLeft',
   'ArrowRight',
   'ArrowUp',
@@ -86,12 +117,20 @@ const IGNORED_KEYS = new Set([
   'PageDown',
   'Insert',
   'ContextMenu',
-  'Dead',
-  'Unidentified',
 ]);
+
+function isIgnoredProcessCode(code?: string): boolean {
+  if (!code) return false;
+  return PROCESS_IGNORED_CODES.has(code) || /^F([1-9]|1\d|2[0-4])$/.test(code);
+}
+
+export function isImeKeyEvent(event: { key: string; isComposing?: boolean }): boolean {
+  return Boolean(event.isComposing) || event.key === 'Process';
+}
 
 export function shouldIgnoreKeyEvent(event: {
   key: string;
+  code?: string;
   metaKey?: boolean;
   ctrlKey?: boolean;
   altKey?: boolean;
@@ -99,7 +138,12 @@ export function shouldIgnoreKeyEvent(event: {
   // Always capture Backspace/Delete even with Cmd/Option/Ctrl modifiers (word/line delete)
   if (event.key === 'Backspace' || event.key === 'Delete') return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return true;
-  if (IGNORED_KEYS.has(event.key)) return true;
-  if (/^F([1-9]|1[0-2])$/.test(event.key)) return true;
-  return false;
+  if (!event.key) return true;
+  if (event.key === 'Process') {
+    return isIgnoredProcessCode(event.code);
+  }
+  if (event.key === 'Enter') return false;
+  // Printable keys have a single Unicode code point; all other named keys
+  // (modifiers, navigation, F1-F24, media, Dead, Unidentified, etc.) are ignored.
+  return Array.from(event.key).length !== 1;
 }
