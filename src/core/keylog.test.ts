@@ -52,6 +52,29 @@ describe('keystroke log aggregation and formatting', () => {
     ]);
   });
 
+  it('does not split typed English words whose prefixes match special key names like Spaces or Enterprise', () => {
+    const log: KeyLogEntry[] = [];
+    for (const ch of 'Spaces') {
+      appendKeyLog(log, { kind: 'key', label: ch }, undefined, { coalesce: true });
+    }
+    appendKeyLog(log, { kind: 'key', label: 'Space' }, undefined, { coalesce: false });
+    for (const ch of 'Enterprise') {
+      appendKeyLog(log, { kind: 'key', label: ch }, undefined, { coalesce: true });
+    }
+    appendKeyLog(log, { kind: 'key', label: 'Enter' }, undefined, { coalesce: false });
+    for (const ch of 'Table') {
+      appendKeyLog(log, { kind: 'key', label: ch });
+    }
+
+    expect(log).toEqual([
+      { kind: 'key', label: 'Spaces' },
+      { kind: 'key', label: 'Space' },
+      { kind: 'key', label: 'Enterprise' },
+      { kind: 'key', label: 'Enter' },
+      { kind: 'key', label: 'Table' },
+    ]);
+  });
+
   it('splits overly long continuous printable runs at MAX_KEY_RUN_LENGTH', () => {
     const log: KeyLogEntry[] = [];
     const total = MAX_KEY_RUN_LENGTH + 4;
@@ -107,6 +130,16 @@ describe('keystroke log aggregation and formatting', () => {
     expect(shouldIgnoreKeyEvent({ key: 'KanaMode' })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'ShiftLeft' })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'CapsLock' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'Escape' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'Tab' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'ArrowDown' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'Home' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'PageUp' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'Insert' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'ContextMenu' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'F1' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'F12' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'F24' })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'KeyN' })).toBe(false);
     expect(shouldIgnoreKeyEvent({ key: 'v', metaKey: true })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'c', ctrlKey: true })).toBe(true);

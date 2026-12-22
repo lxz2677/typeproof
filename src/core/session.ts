@@ -19,6 +19,7 @@ const MAX_PENDING_SUBMIT_MS = 8000;
 const MANUAL_DELETE_GRACE_MS = 450;
 const DIRECT_INSERT_DEDUPE_MS = 50;
 const PENDING_PROCESS_WINDOW_MS = 150;
+const EMPTY_STALE_SESSION_MS = 500;
 
 export interface SessionRecorderOptions {
   siteId: string;
@@ -32,7 +33,9 @@ interface EditorSessionState {
   lastTime: number | null;
   lastKeydownTime: number | null;
   lastDirectKeyTime: number | null;
+  lastDirectKeyText: string | null;
   lastCompositionEndTime: number | null;
+  lastCompositionText: string | null;
   pendingProcessKeyTime: number | null;
   isComposing: boolean;
   lastManualDeleteTime: number;
@@ -56,7 +59,9 @@ function createEmptySession(): EditorSessionState {
     lastTime: null,
     lastKeydownTime: null,
     lastDirectKeyTime: null,
+    lastDirectKeyText: null,
     lastCompositionEndTime: null,
+    lastCompositionText: null,
     pendingProcessKeyTime: null,
     isComposing: false,
     lastManualDeleteTime: 0,
@@ -139,11 +144,15 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
 
     if (shouldIgnoreKeyEvent(event)) return;
 
-    const isDeleteKey = event.key === 'Backspace' || event.key === 'Delete';
+    const isDeleteKey =
+      event.key === 'Backspace' ||
+      event.key === 'Delete' ||
+      event.code === 'Backspace' ||
+      event.code === 'Delete';
     const existing = this.sessions.get(editor);
 
-    // Pressing Backspace/Delete in an empty untracked editor cannot delete draft text
-    // and must not start a phantom session that pollutes the next tweet.
+    // Pressing Backspace/Delete (including IME Process+Backspace/Delete) in an empty untracked
+    // editor cannot delete draft text and must not start a phantom session.
     if (isDeleteKey && !existing) {
       return;
     }
@@ -180,10 +189,17 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
       state.events.push({ t: now, kind: 'del' });
       appendKeyLog(state.log, { kind: 'del', count: 1 });
     } else {
+      const isPrintableKey = event.key !== ' ' && event.key !== 'Enter';
       state.lastDirectKeyTime = now;
+      state.lastDirectKeyText = event.key;
       state.pendingProcessKeyTime = null;
       state.events.push({ t: now, kind: 'key' });
-      appendKeyLog(state.log, { kind: 'key', label: formatKeyLabel(event.key, event.code) });
+      appendKeyLog(
+        state.log,
+        { kind: 'key', label: formatKeyLabel(event.key, event.code) },
+        undefined,
+        { coalesce: isPrintableKey },
+      );
     }
   }
 
@@ -196,6 +212,7 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
         existing.isComposing = false;
         existing.pendingProcessKeyTime = null;
         existing.lastCompositionEndTime = now;
+        existing.lastCompositionText = null;
         if (
           existing.lastText.length === 0 &&
           existing.log.length === 0 &&
@@ -213,6 +230,7 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     state.isComposing = false;
     state.pendingProcessKeyTime = null;
     state.lastCompositionEndTime = now;
+    state.lastCompositionText = text;
     this.noteActivity(state, now);
 
     // Handle direct composition commits without a preceding keydown (e.g. dictation / emoji panel)
@@ -234,12 +252,14 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
       if (existing.isComposing) return;
       if (
         existing.lastDirectKeyTime !== null &&
+        existing.lastDirectKeyText === text &&
         now - existing.lastDirectKeyTime <= DIRECT_INSERT_DEDUPE_MS
       ) {
         return;
       }
       if (
         existing.lastCompositionEndTime !== null &&
+        existing.lastCompositionText === text &&
         now - existing.lastCompositionEndTime <= DIRECT_INSERT_DEDUPE_MS
       ) {
         return;
@@ -257,9 +277,7 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
 
     this.noteActivity(state, now);
 
-    const hasRecentKeydown =
-      state.lastKeydownTime !== null && now - state.lastKeydownTime <= PENDING_PROCESS_WINDOW_MS;
-    if (!fromPendingProcess && (state.keys === 0 || !hasRecentKeydown)) {
+    if (!fromPendingProcess) {
       state.keys += 1;
       state.events.push({ t: now, kind: 'key' });
     }
@@ -317,9 +335,13 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
         return this.commitArchive(editor, snapshot);
       }
 
-      // Case 3: Draft transitioned from non-empty to completely empty without archiving
-      // (manual delete/cut/undo or short draft clear). Discard old session cleanly.
-      if (state.lastText.length > 0) {
+      // Case 3: Draft transitioned from non-empty to completely empty without archiving,
+      // or an empty session stayed empty past the startup grace window (e.g. stray Space/Enter
+      // or abandoned Process key in an empty box). Discard old session cleanly.
+      if (
+        state.lastText.length > 0 ||
+        (state.lastTime !== null && now - state.lastTime > EMPTY_STALE_SESSION_MS)
+      ) {
         this.discardSession(editor);
       }
       return null;

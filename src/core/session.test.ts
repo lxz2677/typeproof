@@ -391,4 +391,88 @@ describe('SessionRecorder multi-editor lifecycle and archiving', () => {
     expect(archived).toHaveLength(0);
     expect(recorder.hasSession(ed)).toBe(false);
   });
+
+  it('preserves Chinese punctuation or emoji inserted within 50ms of English keydown or IME commit', () => {
+    const recorder = new SessionRecorder<FakeEditor>({
+      siteId: 'x',
+      siteLabel: 'X.COM',
+    });
+
+    const ed: FakeEditor = { id: 'fast', text: '', connected: true };
+
+    // Type 'A' directly, then within 15ms press Chinese comma (Process + beforeinput insertText)
+    recorder.recordKeydown(ed, { key: 'A', code: 'KeyA', isComposing: false }, 1000);
+    recorder.recordDirectTextInsert(ed, 'A', 1002); // redundant browser insertText -> deduped
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Comma', isComposing: false }, 1015);
+    recorder.recordDirectTextInsert(ed, '，', 1018); // within 50ms of 'A', different text -> MUST keep
+
+    // Commit Chinese word, then within 20ms insert '。' and '🔥'
+    recorder.recordCompositionStart(ed);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyH', isComposing: true }, 1200);
+    recorder.recordCompositionEnd(ed, '好', 1250);
+    recorder.recordDirectTextInsert(ed, '好', 1255); // redundant insertText matching commit -> deduped
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Period', isComposing: false }, 1270);
+    recorder.recordDirectTextInsert(ed, '。', 1272); // within 50ms of '好', different text -> MUST keep
+    recorder.recordDirectTextInsert(ed, '🔥', 1290); // within 50ms of '好', emoji -> MUST keep
+
+    ed.text = 'A，好。🔥';
+    recorder.syncText(ed, ed.text, 1300);
+
+    const live = recorder.getLiveDraft(
+      (e) => e.text,
+      (e) => e.connected,
+      1350,
+    );
+    expect(live).not.toBeNull();
+    // Physical keys: A(1) + Comma(1) + KeyH(1) + Period(1) + emoji(1) = 5
+    expect(live?.keys).toBe(5);
+    expect(live?.log).toEqual([
+      { kind: 'key', label: 'A' },
+      { kind: 'commit', text: '，' },
+      { kind: 'commit', text: '好' },
+      { kind: 'commit', text: '。' },
+      { kind: 'commit', text: '🔥' },
+    ]);
+  });
+
+  it('does not leave phantom sessions from stray Space/Enter, Process+control, or Process+Backspace on empty editor', () => {
+    const recorder = new SessionRecorder<FakeEditor>({
+      siteId: 'x',
+      siteLabel: 'X.COM',
+    });
+
+    const ed: FakeEditor = { id: 'empty-box', text: '', connected: true };
+
+    // Process + control/delete keys on empty editor must not start a session at all
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Escape', isComposing: false }, 1000);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'ArrowDown', isComposing: false }, 1050);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Backspace', isComposing: false }, 1100);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Delete', isComposing: false }, 1150);
+    expect(recorder.hasSession(ed)).toBe(false);
+
+    // Stray Space/Enter in an empty editor -> stays empty past 500ms -> discarded on syncText
+    recorder.recordKeydown(ed, { key: ' ', code: 'Space', isComposing: false }, 2000);
+    recorder.syncText(ed, '', 2010); // within 500ms grace window
+    expect(recorder.hasSession(ed)).toBe(true);
+    recorder.syncText(ed, '', 2600); // > 500ms later, still empty -> discarded
+    expect(recorder.hasSession(ed)).toBe(false);
+
+    // Real tweet typed 30s later starts completely fresh with no stale Space or 30s pause
+    for (const [idx, ch] of Array.from('Spaces').entries()) {
+      recorder.recordKeydown(ed, { key: ch, code: `Key${ch.toUpperCase()}`, isComposing: false }, 32_000 + idx * 40);
+    }
+    ed.text = 'Spaces';
+    recorder.syncText(ed, ed.text, 32_300);
+
+    const live = recorder.getLiveDraft(
+      (e) => e.text,
+      (e) => e.connected,
+      32_400,
+    );
+    expect(live).not.toBeNull();
+    expect(live?.startedAt).toBe(32_000);
+    expect(live?.maxPauseSec).toBe(0);
+    expect(live?.keys).toBe(6);
+    expect(live?.log).toEqual([{ kind: 'key', label: 'Spaces' }]);
+  });
 });
