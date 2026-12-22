@@ -595,16 +595,11 @@ function renderTypingEcg(
   const rightX = stagePad + cardW - padX;
   let y = stagePad + padY;
 
-  // Top bar: status dot + title | verdict
-  ctx.beginPath();
-  ctx.arc(leftX + 3.5, y + 7, 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = metrics.isMixed ? '#f97316' : '#22c55e';
-  ctx.fill();
-
+  // Top bar: title | verdict
   ctx.textAlign = 'left';
   ctx.font = `500 12px ${FONT_SANS}`;
   ctx.fillStyle = palette.brand;
-  ctx.fillText(t.ecgBrand, leftX + 14, y);
+  ctx.fillText(t.ecgBrand, leftX, y);
 
   ctx.textAlign = 'right';
   ctx.font = `600 11.5px ${FONT_MONO}`;
