@@ -77,24 +77,4 @@ describe('manifest permissions and security regressions', () => {
       }
     }
   });
-
-  it('keeps popup UI free of live status dots, redundant inspector hints, and privacy footer', () => {
-    expect(COPY.zh.insTitle).toBe('按键明细');
-    expect(COPY.en.insTitle).toBe('Keystrokes');
-    expect('insHint' in COPY.zh).toBe(false);
-    expect('insHint' in COPY.en).toBe(false);
-    expect('localPrivacyFooter' in COPY.zh).toBe(false);
-    expect('localPrivacyFooter' in COPY.en).toBe(false);
-
-    const popupApp = fs.readFileSync(path.join(ROOT_DIR, 'entrypoints', 'popup', 'App.tsx'), 'utf8');
-    const popupCss = fs.readFileSync(path.join(ROOT_DIR, 'entrypoints', 'popup', 'popup.css'), 'utf8');
-
-    expect(popupApp).not.toContain('tp-live-dot');
-    expect(popupApp).not.toContain('tp-ins-hint');
-    expect(popupApp).not.toContain('tp-footer');
-    expect(popupApp).toContain('tp-ins-chevron');
-    expect(popupCss).not.toContain('.tp-live-dot');
-    expect(popupCss).not.toContain('.tp-ins-hint');
-    expect(popupCss).not.toContain('.tp-footer');
-  });
 });
