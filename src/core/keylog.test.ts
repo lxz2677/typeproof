@@ -3,6 +3,8 @@ import {
   appendKeyLog,
   appendPauseIfNeeded,
   formatKeyLabel,
+  isImeKeyEvent,
+  MAX_KEY_RUN_LENGTH,
   shouldIgnoreKeyEvent,
 } from './keylog';
 import type { KeyLogEntry } from './types';
@@ -25,6 +27,43 @@ describe('keystroke log aggregation and formatting', () => {
     ]);
   });
 
+  it('coalesces consecutive printable characters into readable word tokens and splits on special keys', () => {
+    const log: KeyLogEntry[] = [];
+    for (const ch of 'Typeproof') {
+      appendKeyLog(log, { kind: 'key', label: ch });
+    }
+    appendKeyLog(log, { kind: 'key', label: 'Space' });
+    for (const ch of 'v1') {
+      appendKeyLog(log, { kind: 'key', label: ch });
+    }
+    appendKeyLog(log, { kind: 'key', label: 'Enter' });
+    appendKeyLog(log, { kind: 'key', label: 'Enter' });
+    for (const ch of 'ok!') {
+      appendKeyLog(log, { kind: 'key', label: ch });
+    }
+
+    expect(log).toEqual([
+      { kind: 'key', label: 'Typeproof' },
+      { kind: 'key', label: 'Space' },
+      { kind: 'key', label: 'v1' },
+      { kind: 'key', label: 'Enter' },
+      { kind: 'key', label: 'Enter' },
+      { kind: 'key', label: 'ok!' },
+    ]);
+  });
+
+  it('splits overly long continuous printable runs at MAX_KEY_RUN_LENGTH', () => {
+    const log: KeyLogEntry[] = [];
+    const total = MAX_KEY_RUN_LENGTH + 4;
+    for (let i = 0; i < total; i += 1) {
+      appendKeyLog(log, { kind: 'key', label: 'a' });
+    }
+    expect(log).toEqual([
+      { kind: 'key', label: 'a'.repeat(MAX_KEY_RUN_LENGTH) },
+      { kind: 'key', label: 'aaaa' },
+    ]);
+  });
+
   it('inserts pause markers only when gap >= 3s', () => {
     const log: KeyLogEntry[] = [];
     appendPauseIfNeeded(log, 2);
@@ -41,27 +80,39 @@ describe('keystroke log aggregation and formatting', () => {
   it('enforces max log length by keeping the latest entries', () => {
     const log: KeyLogEntry[] = [];
     for (let i = 0; i < 10; i += 1) {
-      appendKeyLog(log, { kind: 'key', label: String(i) }, 4);
+      appendKeyLog(log, { kind: 'commit', text: `词${i}` }, 4);
     }
     expect(log).toEqual([
-      { kind: 'key', label: '6' },
-      { kind: 'key', label: '7' },
-      { kind: 'key', label: '8' },
-      { kind: 'key', label: '9' },
+      { kind: 'commit', text: '词6' },
+      { kind: 'commit', text: '词7' },
+      { kind: 'commit', text: '词8' },
+      { kind: 'commit', text: '词9' },
     ]);
   });
 
-  it('formats IME Process keys and ignores modifier/navigation keys', () => {
+  it('formats keys, detects IME events, and ignores modifier/navigation/system keys', () => {
     expect(formatKeyLabel(' ', 'Space')).toBe('Space');
     expect(formatKeyLabel('Enter', 'Enter')).toBe('Enter');
     expect(formatKeyLabel('Process', 'KeyX')).toBe('x');
     expect(formatKeyLabel('Process', 'Digit2')).toBe('2');
 
+    expect(isImeKeyEvent({ key: 'Process' })).toBe(true);
+    expect(isImeKeyEvent({ key: 'a', isComposing: true })).toBe(true);
+    expect(isImeKeyEvent({ key: 'a', isComposing: false })).toBe(false);
+
     expect(shouldIgnoreKeyEvent({ key: 'Shift' })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'ArrowLeft' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'AudioVolumeUp' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'F13' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'KanaMode' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'ShiftLeft' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'CapsLock' })).toBe(true);
+    expect(shouldIgnoreKeyEvent({ key: 'Process', code: 'KeyN' })).toBe(false);
     expect(shouldIgnoreKeyEvent({ key: 'v', metaKey: true })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'c', ctrlKey: true })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'a' })).toBe(false);
+    expect(shouldIgnoreKeyEvent({ key: '，' })).toBe(false);
+    expect(shouldIgnoreKeyEvent({ key: 'Enter' })).toBe(false);
     expect(shouldIgnoreKeyEvent({ key: 'Backspace' })).toBe(false);
     expect(shouldIgnoreKeyEvent({ key: 'Backspace', metaKey: true })).toBe(false);
     expect(shouldIgnoreKeyEvent({ key: 'Backspace', altKey: true })).toBe(false);

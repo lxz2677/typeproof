@@ -61,7 +61,7 @@ function findEditorsNearButton(button: Element): HTMLElement[] {
   }
 
   let cursor: Element | null = button.parentElement;
-  for (let depth = 0; depth < 12 && cursor; depth += 1) {
+  for (let depth = 0; depth < 24 && cursor; depth += 1) {
     if (cursor.querySelector(TWEET_EDITOR_TESTID_SELECTOR)) {
       return collectNonEmptyEditors(cursor);
     }
@@ -78,7 +78,7 @@ function findEditorsForShortcut(activeEditor: HTMLElement): HTMLElement[] {
   }
 
   let cursor: Element | null = activeEditor.parentElement;
-  for (let depth = 0; depth < 12 && cursor; depth += 1) {
+  for (let depth = 0; depth < 24 && cursor; depth += 1) {
     if (cursor.querySelector(SUBMIT_BUTTON_SELECTOR)) {
       const editors = collectNonEmptyEditors(cursor);
       return editors.length > 0 ? editors : [activeEditor];

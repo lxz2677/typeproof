@@ -66,26 +66,58 @@ export default defineContentScript({
       });
     };
 
+    const syncTrackedEditor = (editor: HTMLElement) => {
+      if (recorder.hasSession(editor) && editor.isConnected) {
+        recorder.syncText(editor, adapter.readPlainText(editor));
+      }
+    };
+
     const handleBeforeInput = (event: InputEvent) => {
       const inputType = event.inputType || '';
-      if (!inputType.startsWith('delete') && inputType !== 'historyUndo') return;
       const editor = adapter.resolveEditor(event.target);
       if (!editor) return;
-      recorder.recordManualDelete(editor);
+
+      if (inputType.startsWith('delete') || inputType === 'historyUndo') {
+        recorder.recordManualDelete(editor);
+        return;
+      }
+
+      if (inputType === 'insertText' && event.data) {
+        syncTrackedEditor(editor);
+        recorder.recordDirectTextInsert(editor, event.data);
+        syncObserverState();
+        syncEditorTextDeferred(editor);
+      }
     };
 
     const handleKeydown = (event: KeyboardEvent) => {
       const editor = adapter.resolveEditor(event.target);
       if (!editor) return;
+
+      const isDelete = event.key === 'Backspace' || event.key === 'Delete';
+      const isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'z';
+      if (!isDelete && !isUndo) {
+        syncTrackedEditor(editor);
+      }
+
       recorder.recordKeydown(editor, {
         key: event.key,
         code: event.code,
         metaKey: event.metaKey,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
+        isComposing: event.isComposing,
       });
       syncObserverState();
       syncEditorTextDeferred(editor);
+    };
+
+    const handleCompositionStart = (event: CompositionEvent) => {
+      const editor = adapter.resolveEditor(event.target);
+      if (!editor) return;
+      syncTrackedEditor(editor);
+      recorder.recordCompositionStart(editor);
+      syncObserverState();
     };
 
     const handleCompositionEnd = (event: CompositionEvent) => {
@@ -99,6 +131,7 @@ export default defineContentScript({
     const handlePaste = (event: ClipboardEvent) => {
       const editor = adapter.resolveEditor(event.target);
       if (!editor) return;
+      syncTrackedEditor(editor);
       const cd = event.clipboardData;
       const files = cd?.files ? Array.from(cd.files) : [];
       const items = cd?.items ? Array.from(cd.items) : [];
@@ -135,12 +168,21 @@ export default defineContentScript({
       syncObserverState();
     };
 
+    const handleFocusIn = (event: FocusEvent) => {
+      const editor = adapter.resolveEditor(event.target);
+      if (!editor) return;
+      syncTrackedEditor(editor);
+      syncObserverState();
+    };
+
     document.addEventListener('beforeinput', handleBeforeInput, true);
     document.addEventListener('keydown', handleKeydown, true);
+    document.addEventListener('compositionstart', handleCompositionStart, true);
     document.addEventListener('compositionend', handleCompositionEnd, true);
     document.addEventListener('paste', handlePaste, true);
     document.addEventListener('cut', handleCut, true);
     document.addEventListener('input', handleInput, true);
+    document.addEventListener('focusin', handleFocusIn, true);
 
     const stopSubmitObserver = adapter.observeSubmit(document, ({ editors }) => {
       if (editors.length > 0) {
@@ -179,10 +221,12 @@ export default defineContentScript({
       isObserving = false;
       document.removeEventListener('beforeinput', handleBeforeInput, true);
       document.removeEventListener('keydown', handleKeydown, true);
+      document.removeEventListener('compositionstart', handleCompositionStart, true);
       document.removeEventListener('compositionend', handleCompositionEnd, true);
       document.removeEventListener('paste', handlePaste, true);
       document.removeEventListener('cut', handleCut, true);
       document.removeEventListener('input', handleInput, true);
+      document.removeEventListener('focusin', handleFocusIn, true);
       browser.runtime.onMessage.removeListener(handleRuntimeMessage);
     });
   },

@@ -18,14 +18,16 @@ import type {
 import { renderProofCardToCanvas } from '../../src/render/card-canvas';
 import { copyCanvasAsPng, downloadCanvasAsPng } from '../../src/render/export';
 
-async function requestTabDraft(tabId: number): Promise<ProofRecord | null> {
+async function requestTabDraft(
+  tabId: number,
+): Promise<{ reachable: boolean; draft: ProofRecord | null }> {
   try {
     const response = (await browser.tabs.sendMessage(tabId, {
       type: 'typeproof:get-live-draft',
     })) as GetLiveDraftResponse | undefined;
-    return response?.draft ?? null;
+    return { reachable: true, draft: response?.draft ?? null };
   } catch {
-    return null;
+    return { reachable: false, draft: null };
   }
 }
 
@@ -36,11 +38,15 @@ async function fetchActiveLiveDraft(): Promise<ProofRecord | null> {
     const activeTabs = await browser.tabs.query({ active: true, currentWindow: true });
     const activeTabId = activeTabs[0]?.id;
     if (typeof activeTabId === 'number') {
-      const activeDraft = await requestTabDraft(activeTabId);
-      if (activeDraft) return activeDraft;
+      const activeResult = await requestTabDraft(activeTabId);
+      // If the active tab is a supported X page, trust its live state directly (even when empty)
+      // so a stale draft in another background X tab never hijacks the current tab.
+      if (activeResult.reachable) {
+        return activeResult.draft;
+      }
     }
 
-    // Fallback: check other tabs in current window in case user switched tabs briefly
+    // Fallback: check other tabs in current window when active tab is not a supported site
     const windowTabs = await browser.tabs.query({ currentWindow: true });
     const otherIds = windowTabs
       .map((tab) => tab.id)
@@ -49,7 +55,9 @@ async function fetchActiveLiveDraft(): Promise<ProofRecord | null> {
     if (otherIds.length === 0) return null;
 
     const settled = await Promise.all(otherIds.map((id) => requestTabDraft(id)));
-    const drafts = settled.filter((d): d is ProofRecord => d !== null);
+    const drafts = settled
+      .map((res) => res.draft)
+      .filter((d): d is ProofRecord => d !== null);
     if (drafts.length === 0) return null;
 
     drafts.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -413,7 +421,7 @@ export default function App() {
                 <div className="tp-ins-empty">{t.insEmpty}</div>
               ) : (
                 <div className="tp-key-stream">
-                  {selectedRecord.log.slice(-100).map((entry, idx) => {
+                  {selectedRecord.log.map((entry, idx) => {
                     const fmt = formatKeyLogEntry(entry, locale);
                     return (
                       <span key={idx} className={`tp-kcap ${fmt.tone}`}>

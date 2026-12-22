@@ -3,6 +3,7 @@ import {
   appendKeyLog,
   appendPauseIfNeeded,
   formatKeyLabel,
+  isImeKeyEvent,
   shouldIgnoreKeyEvent,
 } from './keylog';
 import { analyzePaste, countVisibleChars, type PasteInput } from './paste';
@@ -16,6 +17,8 @@ import type { KeyLogEntry, KeystrokeEvent, ProofRecord } from './types';
 
 const MAX_PENDING_SUBMIT_MS = 8000;
 const MANUAL_DELETE_GRACE_MS = 450;
+const DIRECT_INSERT_DEDUPE_MS = 50;
+const PENDING_PROCESS_WINDOW_MS = 150;
 
 export interface SessionRecorderOptions {
   siteId: string;
@@ -28,6 +31,10 @@ interface EditorSessionState {
   startedAt: number | null;
   lastTime: number | null;
   lastKeydownTime: number | null;
+  lastDirectKeyTime: number | null;
+  lastCompositionEndTime: number | null;
+  pendingProcessKeyTime: number | null;
+  isComposing: boolean;
   lastManualDeleteTime: number;
   maxPauseSec: number;
   maxPauseMidTime: number | null;
@@ -48,6 +55,10 @@ function createEmptySession(): EditorSessionState {
     startedAt: null,
     lastTime: null,
     lastKeydownTime: null,
+    lastDirectKeyTime: null,
+    lastCompositionEndTime: null,
+    pendingProcessKeyTime: null,
+    isComposing: false,
     lastManualDeleteTime: 0,
     maxPauseSec: 0,
     maxPauseMidTime: null,
@@ -101,9 +112,23 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     state.lastTime = now;
   }
 
+  recordCompositionStart(editor: TEditor): void {
+    const state = this.getOrCreate(editor);
+    state.pendingSubmit = null;
+    state.isComposing = true;
+    state.pendingProcessKeyTime = null;
+  }
+
   recordKeydown(
     editor: TEditor,
-    event: { key: string; code: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean },
+    event: {
+      key: string;
+      code: string;
+      metaKey?: boolean;
+      ctrlKey?: boolean;
+      altKey?: boolean;
+      isComposing?: boolean;
+    },
     now: number = Date.now(),
   ): void {
     // Undo shortcut (Cmd+Z / Ctrl+Z): Draft.js may intercept via preventDefault without firing beforeinput
@@ -113,33 +138,128 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     }
 
     if (shouldIgnoreKeyEvent(event)) return;
-    const state = this.getOrCreate(editor);
+
+    const isDeleteKey = event.key === 'Backspace' || event.key === 'Delete';
+    const existing = this.sessions.get(editor);
+
+    // Pressing Backspace/Delete in an empty untracked editor cannot delete draft text
+    // and must not start a phantom session that pollutes the next tweet.
+    if (isDeleteKey && !existing) {
+      return;
+    }
+
+    const state = existing ?? this.getOrCreate(editor);
+    this.lastActiveEditor = editor;
     state.pendingSubmit = null;
+
+    // Guard against stuck isComposing if composition ended on blur without firing compositionend
+    if (!isImeKeyEvent(event) && event.isComposing === false) {
+      state.isComposing = false;
+      state.pendingProcessKeyTime = null;
+    }
+
+    const imeComposing = state.isComposing || isImeKeyEvent(event);
+
     this.noteActivity(state, now);
     state.lastKeydownTime = now;
-
     state.keys += 1;
-    if (event.key === 'Backspace' || event.key === 'Delete') {
+
+    if (imeComposing) {
+      // Count real physical keystrokes for total keys and ECG rhythm,
+      // but keep raw pinyin/candidate/IME-backspace keys out of the readable keylog.
+      state.events.push({ t: now, kind: 'key' });
+      if (event.key === 'Process' && !state.isComposing) {
+        state.pendingProcessKeyTime = now;
+      }
+      return;
+    }
+
+    if (isDeleteKey) {
       state.dels += 1;
       state.lastManualDeleteTime = now;
       state.events.push({ t: now, kind: 'del' });
       appendKeyLog(state.log, { kind: 'del', count: 1 });
     } else {
+      state.lastDirectKeyTime = now;
+      state.pendingProcessKeyTime = null;
       state.events.push({ t: now, kind: 'key' });
       appendKeyLog(state.log, { kind: 'key', label: formatKeyLabel(event.key, event.code) });
     }
   }
 
   recordCompositionEnd(editor: TEditor, data: string, now: number = Date.now()): void {
+    const existing = this.sessions.get(editor);
     const text = (data || '').trim();
-    if (!text) return;
-    const state = this.getOrCreate(editor);
+
+    if (!text) {
+      if (existing) {
+        existing.isComposing = false;
+        existing.pendingProcessKeyTime = null;
+        existing.lastCompositionEndTime = now;
+        if (
+          existing.lastText.length === 0 &&
+          existing.log.length === 0 &&
+          existing.pastedChars === 0
+        ) {
+          this.discardSession(editor);
+        }
+      }
+      return;
+    }
+
+    const state = existing ?? this.getOrCreate(editor);
+    this.lastActiveEditor = editor;
     state.pendingSubmit = null;
+    state.isComposing = false;
+    state.pendingProcessKeyTime = null;
+    state.lastCompositionEndTime = now;
     this.noteActivity(state, now);
 
     // Handle direct composition commits without a preceding keydown (e.g. dictation / emoji panel)
     const hasRecentKeydown = state.lastKeydownTime !== null && now - state.lastKeydownTime <= 1500;
     if (state.keys === 0 || !hasRecentKeydown) {
+      state.keys += 1;
+      state.events.push({ t: now, kind: 'key' });
+    }
+
+    appendKeyLog(state.log, { kind: 'commit', text });
+  }
+
+  recordDirectTextInsert(editor: TEditor, data: string, now: number = Date.now()): void {
+    const text = (data || '').trim();
+    if (!text) return;
+
+    const existing = this.sessions.get(editor);
+    if (existing) {
+      if (existing.isComposing) return;
+      if (
+        existing.lastDirectKeyTime !== null &&
+        now - existing.lastDirectKeyTime <= DIRECT_INSERT_DEDUPE_MS
+      ) {
+        return;
+      }
+      if (
+        existing.lastCompositionEndTime !== null &&
+        now - existing.lastCompositionEndTime <= DIRECT_INSERT_DEDUPE_MS
+      ) {
+        return;
+      }
+    }
+
+    const state = existing ?? this.getOrCreate(editor);
+    this.lastActiveEditor = editor;
+    state.pendingSubmit = null;
+
+    const fromPendingProcess =
+      state.pendingProcessKeyTime !== null &&
+      now - state.pendingProcessKeyTime <= PENDING_PROCESS_WINDOW_MS;
+    state.pendingProcessKeyTime = null;
+
+    this.noteActivity(state, now);
+
+    const hasRecentKeydown =
+      state.lastKeydownTime !== null && now - state.lastKeydownTime <= PENDING_PROCESS_WINDOW_MS;
+    if (!fromPendingProcess && (state.keys === 0 || !hasRecentKeydown)) {
       state.keys += 1;
       state.events.push({ t: now, kind: 'key' });
     }
@@ -183,6 +303,11 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
         return this.commitArchive(editor, state.pendingSubmit.snapshot);
       }
 
+      // Never archive or reset while user is actively composing in an IME
+      if (state.isComposing) {
+        return null;
+      }
+
       // Case 2: Programmatic clear (no recent backspace/delete/cut/undo) after meaningful draft
       const wasMeaningful =
         state.lastText.length >= 2 && (state.keys >= 2 || state.pastedChars > 0);
@@ -192,11 +317,18 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
         return this.commitArchive(editor, snapshot);
       }
 
-      state.lastText = '';
+      // Case 3: Draft transitioned from non-empty to completely empty without archiving
+      // (manual delete/cut/undo or short draft clear). Discard old session cleanly.
+      if (state.lastText.length > 0) {
+        this.discardSession(editor);
+      }
       return null;
     }
 
-    state.lastText = text;
+    // Avoid storing uncommitted IME preedit text as lastText
+    if (!state.isComposing) {
+      state.lastText = text;
+    }
     this.lastActiveEditor = editor;
     return null;
   }
@@ -229,10 +361,7 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     if (state.pendingSubmit && now - state.pendingSubmit.at <= MAX_PENDING_SUBMIT_MS) {
       archived = this.commitArchive(editor, state.pendingSubmit.snapshot);
     } else {
-      this.sessions.delete(editor);
-      if (this.lastActiveEditor === editor) {
-        this.lastActiveEditor = null;
-      }
+      this.discardSession(editor);
     }
     return archived;
   }
@@ -277,12 +406,23 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     return this.tryBuildLiveFor(bestEditor, readText, now);
   }
 
+  hasSession(editor: TEditor): boolean {
+    return this.sessions.has(editor);
+  }
+
   getTrackedEditors(): TEditor[] {
     return Array.from(this.sessions.keys());
   }
 
   hasTrackedEditors(): boolean {
     return this.sessions.size > 0;
+  }
+
+  private discardSession(editor: TEditor): void {
+    this.sessions.delete(editor);
+    if (this.lastActiveEditor === editor) {
+      this.lastActiveEditor = null;
+    }
   }
 
   private tryBuildLiveFor(
@@ -299,10 +439,7 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
   }
 
   private commitArchive(editor: TEditor, snapshot: ProofRecord): ProofRecord {
-    this.sessions.delete(editor);
-    if (this.lastActiveEditor === editor) {
-      this.lastActiveEditor = null;
-    }
+    this.discardSession(editor);
     this.onArchive?.(snapshot);
     return snapshot;
   }

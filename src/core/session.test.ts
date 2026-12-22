@@ -203,4 +203,192 @@ describe('SessionRecorder multi-editor lifecycle and archiving', () => {
     expect(archived).toHaveLength(1);
     expect(archived[0]?.text).toBe('Posted inline tweet');
   });
+
+  it('resets session cleanly after manual delete-to-empty so next draft never mixes with old draft', () => {
+    const archived: ProofRecord[] = [];
+    const recorder = new SessionRecorder<FakeEditor>({
+      siteId: 'x',
+      siteLabel: 'X.COM',
+      onArchive: (rec) => archived.push(rec),
+    });
+
+    const ed: FakeEditor = { id: 'home', text: '旧草稿内容', connected: true };
+
+    // Draft 1
+    recorder.recordCompositionStart(ed);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyJ', isComposing: true }, 1000);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyI', isComposing: true }, 1100);
+    recorder.recordCompositionEnd(ed, '旧草稿内容', 1500);
+    recorder.syncText(ed, ed.text, 1500);
+
+    // User clears everything manually (Cmd+A + Backspace)
+    recorder.recordKeydown(ed, { key: 'Backspace', code: 'Backspace', isComposing: false }, 2000);
+    ed.text = '';
+    recorder.syncText(ed, '', 2050);
+
+    expect(archived).toHaveLength(0);
+    expect(recorder.hasSession(ed)).toBe(false);
+
+    // Extra Backspace taps on already-empty composer must not create a phantom session
+    recorder.recordKeydown(ed, { key: 'Backspace', code: 'Backspace', isComposing: false }, 2200);
+    expect(recorder.hasSession(ed)).toBe(false);
+
+    // 30 seconds later, user writes a brand new tweet in the same composer
+    ed.text = '全新推文';
+    recorder.recordCompositionStart(ed);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyQ', isComposing: true }, 32_000);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyU', isComposing: true }, 32_100);
+    recorder.recordCompositionEnd(ed, '全新推文', 32_400);
+    recorder.syncText(ed, ed.text, 32_400);
+
+    const live = recorder.getLiveDraft(
+      (e) => e.text,
+      (e) => e.connected,
+      32_500,
+    );
+    expect(live).not.toBeNull();
+    expect(live?.text).toBe('全新推文');
+    expect(live?.startedAt).toBe(32_000);
+    expect(live?.keys).toBe(2);
+    expect(live?.dels).toBe(0);
+    expect(live?.maxPauseSec).toBe(0);
+    expect(live?.log).toEqual([{ kind: 'commit', text: '全新推文' }]);
+  });
+
+  it('keeps two consecutive tweets in a reused inline editor completely isolated', () => {
+    const archived: ProofRecord[] = [];
+    const recorder = new SessionRecorder<FakeEditor>({
+      siteId: 'x',
+      siteLabel: 'X.COM',
+      onArchive: (rec) => archived.push(rec),
+    });
+
+    const ed: FakeEditor = { id: 'home', text: 'First tweet', connected: true };
+    for (const [idx, ch] of Array.from('First').entries()) {
+      recorder.recordKeydown(ed, { key: ch, code: `Key${ch.toUpperCase()}`, isComposing: false }, 1000 + idx * 50);
+    }
+    recorder.syncText(ed, ed.text, 1300);
+    recorder.markSubmitIntent(ed, ed.text, 1500);
+
+    // X clears the same editor DOM node after posting
+    ed.text = '';
+    recorder.syncText(ed, '', 1800);
+    expect(archived).toHaveLength(1);
+    expect(archived[0]?.text).toBe('First tweet');
+    expect(archived[0]?.log).toEqual([{ kind: 'key', label: 'First' }]);
+
+    // User writes Tweet 2 in the exact same DOM node
+    ed.text = 'Second';
+    for (const [idx, ch] of Array.from('Second').entries()) {
+      recorder.recordKeydown(ed, { key: ch, code: `Key${ch.toUpperCase()}`, isComposing: false }, 5000 + idx * 50);
+    }
+    recorder.syncText(ed, ed.text, 5400);
+
+    const live = recorder.getLiveDraft(
+      (e) => e.text,
+      (e) => e.connected,
+      5500,
+    );
+    expect(live?.text).toBe('Second');
+    expect(live?.keys).toBe(6);
+    expect(live?.log).toEqual([{ kind: 'key', label: 'Second' }]);
+  });
+
+  it('keeps Chinese IME keylog clean while counting all physical keystrokes and real deletions', () => {
+    const recorder = new SessionRecorder<FakeEditor>({
+      siteId: 'x',
+      siteLabel: 'X.COM',
+    });
+
+    const ed: FakeEditor = { id: 'home', text: '', connected: true };
+
+    // First key in macOS Chrome IME often fires Process with isComposing: false before compositionstart
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyJ', isComposing: false }, 1000);
+    recorder.recordCompositionStart(ed);
+    recorder.syncText(ed, '', 1020); // transient empty during composition must NOT reset
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyI', isComposing: true }, 1080);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyN', isComposing: true }, 1140);
+    // Mistype in pinyin bar and delete inside IME (both Process/Backspace and Backspace+isComposing)
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Backspace', isComposing: true }, 1200);
+    recorder.recordKeydown(ed, { key: 'Backspace', code: 'Backspace', isComposing: true }, 1240);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyN', isComposing: true }, 1300);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Space', isComposing: true }, 1360);
+    recorder.recordCompositionEnd(ed, '今天天气', 1400);
+    ed.text = '今天天气';
+    recorder.syncText(ed, ed.text, 1410);
+
+    // Real post-commit Backspace x2 deleting '天气' (partial delete must NOT reset session)
+    recorder.recordKeydown(ed, { key: 'Backspace', code: 'Backspace', isComposing: false }, 2000);
+    recorder.recordKeydown(ed, { key: 'Backspace', code: 'Backspace', isComposing: false }, 2100);
+    ed.text = '今天';
+    recorder.syncText(ed, ed.text, 2120);
+
+    // Pause 5 seconds, then type '心情不错' in IME
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyX', isComposing: false }, 7100);
+    recorder.recordCompositionStart(ed);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Space', isComposing: true }, 7200);
+    recorder.recordCompositionEnd(ed, '心情不错', 7250);
+    ed.text = '今天心情不错';
+    recorder.syncText(ed, ed.text, 7260);
+
+    // Chinese punctuation sent via Process keydown + beforeinput(insertText) without compositionend
+    recorder.recordKeydown(ed, { key: 'Process', code: 'Comma', isComposing: false }, 7400);
+    recorder.recordDirectTextInsert(ed, '，', 7405);
+    ed.text = '今天心情不错，';
+    recorder.syncText(ed, ed.text, 7410);
+
+    // English word with normal keydowns (followed by redundant beforeinput insertText that must dedupe)
+    for (const [idx, ch] of Array.from('OK').entries()) {
+      const t = 7600 + idx * 60;
+      recorder.recordKeydown(ed, { key: ch, code: `Key${ch}`, isComposing: false }, t);
+      recorder.recordDirectTextInsert(ed, ch, t + 2);
+    }
+    // Direct emoji insert via macOS emoji panel without keydown
+    recorder.recordDirectTextInsert(ed, '🔥', 8000);
+    ed.text = '今天心情不错，OK🔥';
+    recorder.syncText(ed, ed.text, 8010);
+
+    const live = recorder.getLiveDraft(
+      (e) => e.text,
+      (e) => e.connected,
+      8100,
+    );
+    expect(live).not.toBeNull();
+    // Physical keys: 7 (first word) + 2 (real del) + 2 (second word) + 1 (comma) + 2 (OK) + 1 (emoji) = 15
+    expect(live?.keys).toBe(15);
+    // Only the 2 real post-commit Backspaces count as dels (not IME pinyin deletes)
+    expect(live?.dels).toBe(2);
+    expect(live?.log).toEqual([
+      { kind: 'commit', text: '今天天气' },
+      { kind: 'del', count: 2 },
+      { kind: 'pause', seconds: 5 },
+      { kind: 'commit', text: '心情不错' },
+      { kind: 'commit', text: '，' },
+      { kind: 'key', label: 'OK' },
+      { kind: 'commit', text: '🔥' },
+    ]);
+  });
+
+  it('does not falsely archive or leave dirty state when IME composition is cancelled on empty editor', () => {
+    const archived: ProofRecord[] = [];
+    const recorder = new SessionRecorder<FakeEditor>({
+      siteId: 'x',
+      siteLabel: 'X.COM',
+      onArchive: (rec) => archived.push(rec),
+    });
+
+    const ed: FakeEditor = { id: 'home', text: '', connected: true };
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyN', isComposing: false }, 1000);
+    recorder.recordCompositionStart(ed);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyI', isComposing: true }, 1050);
+    recorder.recordKeydown(ed, { key: 'Process', code: 'KeyH', isComposing: true }, 1100);
+    // Browser shows uncommitted preedit text in DOM during composition
+    recorder.syncText(ed, 'ni h', 1120);
+    // User presses Escape to cancel composition -> compositionend('') and DOM clears
+    recorder.recordCompositionEnd(ed, '', 1200);
+    recorder.syncText(ed, '', 1210);
+
+    expect(archived).toHaveLength(0);
+    expect(recorder.hasSession(ed)).toBe(false);
+  });
 });
