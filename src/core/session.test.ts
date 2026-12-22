@@ -115,6 +115,72 @@ describe('SessionRecorder multi-editor lifecycle and archiving', () => {
     inlineEd.text = '';
     recorder.syncText(inlineEd, '', 3600);
     expect(archived).toHaveLength(0);
+
+    // macOS Cmd+Backspace line delete to empty must not falsely archive
+    const cmdDelEd: FakeEditor = { id: 'cmd-del', text: 'Delete entire line', connected: true };
+    recorder.recordKeydown(cmdDelEd, { key: 'a', code: 'KeyA' }, 4000);
+    recorder.recordKeydown(cmdDelEd, { key: 'b', code: 'KeyB' }, 4100);
+    recorder.syncText(cmdDelEd, cmdDelEd.text, 4100);
+    recorder.recordKeydown(cmdDelEd, { key: 'Backspace', code: 'Backspace', metaKey: true }, 4500);
+    cmdDelEd.text = '';
+    recorder.syncText(cmdDelEd, '', 4600);
+    expect(archived).toHaveLength(0);
+
+    // macOS Option+Backspace word delete to empty must not falsely archive
+    const optDelEd: FakeEditor = { id: 'opt-del', text: 'word', connected: true };
+    recorder.recordKeydown(optDelEd, { key: 'w', code: 'KeyW' }, 5000);
+    recorder.recordKeydown(optDelEd, { key: 'o', code: 'KeyO' }, 5100);
+    recorder.syncText(optDelEd, optDelEd.text, 5100);
+    recorder.recordKeydown(optDelEd, { key: 'Backspace', code: 'Backspace', altKey: true }, 5500);
+    optDelEd.text = '';
+    recorder.syncText(optDelEd, '', 5600);
+    expect(archived).toHaveLength(0);
+
+    // Cmd+Z / Ctrl+Z / beforeinput historyUndo to empty must not falsely archive
+    const undoEd: FakeEditor = { id: 'undo', text: 'Undo entire draft', connected: true };
+    recorder.recordKeydown(undoEd, { key: 'a', code: 'KeyA' }, 6000);
+    recorder.recordKeydown(undoEd, { key: 'b', code: 'KeyB' }, 6100);
+    recorder.syncText(undoEd, undoEd.text, 6100);
+    recorder.recordKeydown(undoEd, { key: 'z', code: 'KeyZ', metaKey: true }, 6500);
+    undoEd.text = '';
+    recorder.syncText(undoEd, '', 6600);
+    expect(archived).toHaveLength(0);
+
+    const beforeInputUndoEd: FakeEditor = { id: 'bi-undo', text: 'Undo via menu', connected: true };
+    recorder.recordKeydown(beforeInputUndoEd, { key: 'a', code: 'KeyA' }, 7000);
+    recorder.recordKeydown(beforeInputUndoEd, { key: 'b', code: 'KeyB' }, 7100);
+    recorder.syncText(beforeInputUndoEd, beforeInputUndoEd.text, 7100);
+    recorder.recordManualDelete(beforeInputUndoEd, 7500);
+    beforeInputUndoEd.text = '';
+    recorder.syncText(beforeInputUndoEd, '', 7600);
+    expect(archived).toHaveLength(0);
+  });
+
+  it('produces a valid live draft and records pauses on compositionend without preceding keydown', () => {
+    const recorder = new SessionRecorder<FakeEditor>({
+      siteId: 'x',
+      siteLabel: 'X.COM',
+    });
+
+    const ed: FakeEditor = { id: 'ime', text: '语音直接上屏', connected: true };
+    recorder.recordCompositionEnd(ed, '语音直接上屏', 1000);
+    ed.text = '语音直接上屏，停顿后继续';
+    recorder.recordCompositionEnd(ed, '，停顿后继续', 16_000);
+    recorder.syncText(ed, ed.text, 16_000);
+
+    const live = recorder.getLiveDraft(
+      (e) => e.text,
+      (e) => e.connected,
+      16_100,
+    );
+    expect(live).not.toBeNull();
+    expect(live?.keys).toBeGreaterThanOrEqual(2);
+    expect(live?.maxPauseSec).toBe(15);
+    expect(live?.pausePos).not.toBeNull();
+    expect(live?.log.some((entry) => entry.kind === 'pause' && entry.seconds === 15)).toBe(true);
+    expect(live?.log.some((entry) => entry.kind === 'commit' && entry.text === '语音直接上屏')).toBe(
+      true,
+    );
   });
 
   it('archives inline editor when cleared programmatically without recent backspace/cut', () => {

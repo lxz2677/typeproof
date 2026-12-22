@@ -29,7 +29,7 @@ export type PasteAnalysis =
       proseText: string;
     };
 
-const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>()]+/gi;
+const URL_PATTERN = /(?:https?:\/\/|www\.)[A-Za-z0-9\-._~:/?#[\]@!$&'*+,;=%]+/gi;
 const MENTION_OR_HASHTAG_PATTERN = /^(?:[@#][\p{L}\p{N}_-]+)(?:\s+[@#][\p{L}\p{N}_-]+)*$/u;
 const HAS_LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
@@ -83,7 +83,8 @@ export function analyzePaste(input: PasteInput): PasteAnalysis {
   const trimmed = (input.text || '').trim();
   const hasMedia = Boolean(input.hasFiles || input.hasImage);
 
-  if (hasMedia && trimmed.length === 0) {
+  // Any image/file attachment paste (including Finder/OS filename in text/plain) is exempt as media
+  if (hasMedia) {
     return {
       exempt: true,
       reason: 'image',
@@ -124,18 +125,18 @@ export function analyzePaste(input: PasteInput): PasteAnalysis {
     };
   }
 
-  // Pure emoji, symbols, or punctuation (no letters or digits)
+  // Pure emoji, symbols, or punctuation (no letters or digits) — do not persist raw text
   if (!HAS_LETTER_OR_DIGIT.test(withoutUrls)) {
     return {
       exempt: true,
       reason: 'symbol',
       countedChars: 0,
       proseText: '',
-      detail: withoutUrls,
     };
   }
 
   // Short proper nouns, product names, version tags, etc. (<= 10 chars after stripping URLs)
+  // Do not persist raw plaintext in local log
   const charCount = countVisibleChars(withoutUrls);
   if (charCount <= SHORT_PASTE_EXEMPT_MAX_CHARS) {
     return {
@@ -143,7 +144,6 @@ export function analyzePaste(input: PasteInput): PasteAnalysis {
       reason: 'short',
       countedChars: 0,
       proseText: withoutUrls,
-      detail: withoutUrls,
     };
   }
 

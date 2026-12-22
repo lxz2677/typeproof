@@ -17,6 +17,17 @@ function getLocalStorage() {
   return null;
 }
 
+let historyWriteQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueHistoryWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = historyWriteQueue.then(task, task);
+  historyWriteQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 export async function loadHistory(): Promise<ProofRecord[]> {
   const area = getLocalStorage();
   if (!area) return [];
@@ -25,32 +36,38 @@ export async function loadHistory(): Promise<ProofRecord[]> {
   return Array.isArray(list) ? (list as ProofRecord[]) : [];
 }
 
-export async function saveArchivedRecord(record: ProofRecord): Promise<ProofRecord[]> {
-  const area = getLocalStorage();
-  const current = await loadHistory();
-  const deduped = current.filter((item) => item.id !== record.id);
-  const next = [record, ...deduped].slice(0, MAX_HISTORY_RECORDS);
-  if (area) {
-    await area.set({ [HISTORY_STORAGE_KEY]: next });
-  }
-  return next;
+export function saveArchivedRecord(record: ProofRecord): Promise<ProofRecord[]> {
+  return enqueueHistoryWrite(async () => {
+    const area = getLocalStorage();
+    const current = await loadHistory();
+    const deduped = current.filter((item) => item.id !== record.id);
+    const next = [record, ...deduped].slice(0, MAX_HISTORY_RECORDS);
+    if (area) {
+      await area.set({ [HISTORY_STORAGE_KEY]: next });
+    }
+    return next;
+  });
 }
 
-export async function deleteHistoryRecord(id: string): Promise<ProofRecord[]> {
-  const area = getLocalStorage();
-  const current = await loadHistory();
-  const next = current.filter((item) => item.id !== id);
-  if (area) {
-    await area.set({ [HISTORY_STORAGE_KEY]: next });
-  }
-  return next;
+export function deleteHistoryRecord(id: string): Promise<ProofRecord[]> {
+  return enqueueHistoryWrite(async () => {
+    const area = getLocalStorage();
+    const current = await loadHistory();
+    const next = current.filter((item) => item.id !== id);
+    if (area) {
+      await area.set({ [HISTORY_STORAGE_KEY]: next });
+    }
+    return next;
+  });
 }
 
-export async function clearHistory(): Promise<void> {
-  const area = getLocalStorage();
-  if (area) {
-    await area.set({ [HISTORY_STORAGE_KEY]: [] });
-  }
+export function clearHistory(): Promise<void> {
+  return enqueueHistoryWrite(async () => {
+    const area = getLocalStorage();
+    if (area) {
+      await area.set({ [HISTORY_STORAGE_KEY]: [] });
+    }
+  });
 }
 
 export async function loadPreferences(): Promise<UserPreferences> {

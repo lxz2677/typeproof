@@ -39,27 +39,54 @@ function isDisabledButton(button: Element): boolean {
   return false;
 }
 
-function findEditorNearButton(button: Element): HTMLElement | null {
+function collectNonEmptyEditors(container: ParentNode): HTMLElement[] {
+  const seen = new Set<HTMLElement>();
+  const editors: HTMLElement[] = [];
+  for (const node of Array.from(container.querySelectorAll(TWEET_EDITOR_TESTID_SELECTOR))) {
+    if (node.closest(EXCLUDED_CONTAINER_SELECTOR)) continue;
+    const editable = resolveEditableInside(node);
+    if (!editable || seen.has(editable)) continue;
+    seen.add(editable);
+    if (XAdapter.readPlainText(editable).length > 0) {
+      editors.push(editable);
+    }
+  }
+  return editors;
+}
+
+function findEditorsNearButton(button: Element): HTMLElement[] {
+  const dialog = button.closest('[role="dialog"]');
+  if (dialog) {
+    return collectNonEmptyEditors(dialog);
+  }
+
   let cursor: Element | null = button.parentElement;
   for (let depth = 0; depth < 12 && cursor; depth += 1) {
-    const candidates = cursor.querySelectorAll(TWEET_EDITOR_TESTID_SELECTOR);
-    if (candidates.length > 0) {
-      // Pick the last non-empty editor in the composer container, or the first one
-      let fallback: HTMLElement | null = null;
-      for (const node of Array.from(candidates)) {
-        const editable = resolveEditableInside(node);
-        if (!editable) continue;
-        if (!fallback) fallback = editable;
-        if (XAdapter.readPlainText(editable).length > 0) {
-          return editable;
-        }
-      }
-      return fallback;
+    if (cursor.querySelector(TWEET_EDITOR_TESTID_SELECTOR)) {
+      return collectNonEmptyEditors(cursor);
     }
-    if (cursor.getAttribute('role') === 'dialog') break;
     cursor = cursor.parentElement;
   }
-  return null;
+  return [];
+}
+
+function findEditorsForShortcut(activeEditor: HTMLElement): HTMLElement[] {
+  const dialog = activeEditor.closest('[role="dialog"]');
+  if (dialog) {
+    const editors = collectNonEmptyEditors(dialog);
+    return editors.length > 0 ? editors : [activeEditor];
+  }
+
+  let cursor: Element | null = activeEditor.parentElement;
+  for (let depth = 0; depth < 12 && cursor; depth += 1) {
+    if (cursor.querySelector(SUBMIT_BUTTON_SELECTOR)) {
+      const editors = collectNonEmptyEditors(cursor);
+      return editors.length > 0 ? editors : [activeEditor];
+    }
+    cursor = cursor.parentElement;
+  }
+
+  return [activeEditor];
 }
 
 export function normalizeDraftText(raw: string): string {
@@ -138,7 +165,7 @@ export const XAdapter: SiteAdapter = {
       const button = el.closest(SUBMIT_BUTTON_SELECTOR);
       if (!button || isDisabledButton(button)) return;
       onSubmit({
-        editor: findEditorNearButton(button),
+        editors: findEditorsNearButton(button),
         reason: 'submit-click',
       });
     };
@@ -148,7 +175,7 @@ export const XAdapter: SiteAdapter = {
       const editor = XAdapter.resolveEditor(event.target);
       if (!editor) return;
       onSubmit({
-        editor,
+        editors: findEditorsForShortcut(editor),
         reason: 'submit-shortcut',
       });
     };

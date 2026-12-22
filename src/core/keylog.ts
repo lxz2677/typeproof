@@ -96,6 +96,8 @@ export function shouldIgnoreKeyEvent(event: {
   ctrlKey?: boolean;
   altKey?: boolean;
 }): boolean {
+  // Always capture Backspace/Delete even with Cmd/Option/Ctrl modifiers (word/line delete)
+  if (event.key === 'Backspace' || event.key === 'Delete') return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return true;
   if (IGNORED_KEYS.has(event.key)) return true;
   if (/^F([1-9]|1[0-2])$/.test(event.key)) return true;

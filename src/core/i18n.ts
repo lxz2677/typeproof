@@ -52,6 +52,7 @@ export interface CopyBundle {
   copiedToast: string;
   copyFailed: string;
   downloadPng: string;
+  downloadFailed: string;
   insTitle: string;
   insHint: string;
   insEmpty: string;
@@ -105,6 +106,7 @@ export const COPY: Record<Locale, CopyBundle> = {
     copiedToast: '已复制，回 X 框 ⌘V 粘贴',
     copyFailed: '复制失败，请使用下载',
     downloadPng: '下载 PNG',
+    downloadFailed: '下载失败，请重试',
     insTitle: '本地按键明细（仅自己可见）',
     insHint: '不会印在导出图上',
     insEmpty: '暂无按键明细。',
@@ -156,6 +158,7 @@ export const COPY: Record<Locale, CopyBundle> = {
     copiedToast: 'Copied! Paste into X',
     copyFailed: 'Copy failed — download instead',
     downloadPng: 'Download PNG',
+    downloadFailed: 'Download failed',
     insTitle: 'Local Keystroke Log (Private)',
     insHint: 'Never printed on PNG',
     insEmpty: 'No keystrokes recorded yet.',

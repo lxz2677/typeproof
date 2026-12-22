@@ -2,9 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { analyzePaste, countVisibleChars, stripUrls } from './paste';
 
 describe('paste analysis and exemption whitelist', () => {
-  it('exempts pasted images and files with no plain text', () => {
-    const res = analyzePaste({ text: '', hasFiles: true, hasImage: true });
-    expect(res).toEqual({
+  it('exempts pasted images and files even when OS attaches a filename in text/plain', () => {
+    const emptyTextRes = analyzePaste({ text: '', hasFiles: true, hasImage: true });
+    expect(emptyTextRes).toEqual({
+      exempt: true,
+      reason: 'image',
+      countedChars: 0,
+      proseText: '',
+    });
+
+    // macOS Finder / clipboard image paste often includes the filename as text/plain
+    const filenameRes = analyzePaste({
+      text: 'typeproof-receipt-live.png',
+      hasFiles: true,
+      hasImage: true,
+    });
+    expect(filenameRes).toEqual({
       exempt: true,
       reason: 'image',
       countedChars: 0,
@@ -101,6 +114,29 @@ describe('paste analysis and exemption whitelist', () => {
     expect(longWithUrl.countedChars).toBe(
       countVisibleChars('今天发布了一个开源浏览器插件用于生成纯手搓证明卡'),
     );
+  });
+
+  it('does not leak plaintext detail for short or symbol exempt pastes', () => {
+    const shortRes = analyzePaste({ text: 'secret123' });
+    expect(shortRes.exempt).toBe(true);
+    expect(shortRes.reason).toBe('short');
+    expect('detail' in shortRes ? shortRes.detail : undefined).toBeUndefined();
+
+    const symRes = analyzePaste({ text: '🚀✨' });
+    expect(symRes.exempt).toBe(true);
+    expect(symRes.reason).toBe('symbol');
+    expect('detail' in symRes ? symRes.detail : undefined).toBeUndefined();
+  });
+
+  it('strips URLs without swallowing Chinese prose attached with no space', () => {
+    const text = 'https://github.com/lxz2677/typeproof，今天开源了一个记录手搓打字节奏的插件';
+    const res = analyzePaste({ text });
+    expect(res.exempt).toBe(false);
+    expect(res.reason).toBe('prose');
+    expect(res.proseText).toBe('，今天开源了一个记录手搓打字节奏的插件');
+    expect(res.countedChars).toBe(countVisibleChars('，今天开源了一个记录手搓打字节奏的插件'));
+
+    expect(stripUrls('https://x.com/test今天上线了')).toBe('今天上线了');
   });
 
   it('counts long English and CJK prose paste accurately using graphemes', () => {

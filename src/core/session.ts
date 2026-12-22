@@ -27,7 +27,8 @@ export interface SessionRecorderOptions {
 interface EditorSessionState {
   startedAt: number | null;
   lastTime: number | null;
-  lastDelOrCutTime: number;
+  lastKeydownTime: number | null;
+  lastManualDeleteTime: number;
   maxPauseSec: number;
   maxPauseMidTime: number | null;
   keys: number;
@@ -46,7 +47,8 @@ function createEmptySession(): EditorSessionState {
   return {
     startedAt: null,
     lastTime: null,
-    lastDelOrCutTime: 0,
+    lastKeydownTime: null,
+    lastManualDeleteTime: 0,
     maxPauseSec: 0,
     maxPauseMidTime: null,
     keys: 0,
@@ -104,15 +106,22 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     event: { key: string; code: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean },
     now: number = Date.now(),
   ): void {
+    // Undo shortcut (Cmd+Z / Ctrl+Z): Draft.js may intercept via preventDefault without firing beforeinput
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'z') {
+      this.recordManualDelete(editor, now);
+      return;
+    }
+
     if (shouldIgnoreKeyEvent(event)) return;
     const state = this.getOrCreate(editor);
     state.pendingSubmit = null;
     this.noteActivity(state, now);
+    state.lastKeydownTime = now;
 
     state.keys += 1;
     if (event.key === 'Backspace' || event.key === 'Delete') {
       state.dels += 1;
-      state.lastDelOrCutTime = now;
+      state.lastManualDeleteTime = now;
       state.events.push({ t: now, kind: 'del' });
       appendKeyLog(state.log, { kind: 'del', count: 1 });
     } else {
@@ -126,11 +135,15 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     if (!text) return;
     const state = this.getOrCreate(editor);
     state.pendingSubmit = null;
-    if (state.startedAt === null) {
-      this.noteActivity(state, now);
-    } else {
-      state.lastTime = now;
+    this.noteActivity(state, now);
+
+    // Handle direct composition commits without a preceding keydown (e.g. dictation / emoji panel)
+    const hasRecentKeydown = state.lastKeydownTime !== null && now - state.lastKeydownTime <= 1500;
+    if (state.keys === 0 || !hasRecentKeydown) {
+      state.keys += 1;
+      state.events.push({ t: now, kind: 'key' });
     }
+
     appendKeyLog(state.log, { kind: 'commit', text });
   }
 
@@ -152,10 +165,10 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
     appendKeyLog(state.log, { kind: 'paste', chars: analysis.countedChars });
   }
 
-  recordCut(editor: TEditor, now: number = Date.now()): void {
+  recordManualDelete(editor: TEditor, now: number = Date.now()): void {
     const state = this.sessions.get(editor);
     if (!state) return;
-    state.lastDelOrCutTime = now;
+    state.lastManualDeleteTime = now;
   }
 
   syncText(editor: TEditor, rawText: string, now: number = Date.now()): ProofRecord | null {
@@ -170,10 +183,10 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
         return this.commitArchive(editor, state.pendingSubmit.snapshot);
       }
 
-      // Case 2: Programmatic clear (no recent backspace/delete/cut) after meaningful draft
+      // Case 2: Programmatic clear (no recent backspace/delete/cut/undo) after meaningful draft
       const wasMeaningful =
         state.lastText.length >= 2 && (state.keys >= 2 || state.pastedChars > 0);
-      const recentManualDelete = now - state.lastDelOrCutTime <= MANUAL_DELETE_GRACE_MS;
+      const recentManualDelete = now - state.lastManualDeleteTime <= MANUAL_DELETE_GRACE_MS;
       if (wasMeaningful && !recentManualDelete) {
         const snapshot = this.buildRecord(state, state.lastText, false, now);
         return this.commitArchive(editor, snapshot);
@@ -266,6 +279,10 @@ export class SessionRecorder<TEditor extends object = HTMLElement> {
 
   getTrackedEditors(): TEditor[] {
     return Array.from(this.sessions.keys());
+  }
+
+  hasTrackedEditors(): boolean {
+    return this.sessions.size > 0;
   }
 
   private tryBuildLiveFor(

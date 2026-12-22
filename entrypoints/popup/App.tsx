@@ -70,9 +70,19 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [downloadState, setDownloadState] = useState<'idle' | 'error'>('idle');
   const [loading, setLoading] = useState(true);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const downloadTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (downloadTimerRef.current !== null) window.clearTimeout(downloadTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -152,19 +162,42 @@ export default function App() {
 
   const handleCopy = async () => {
     if (!canvasRef.current) return;
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     try {
       await copyCanvasAsPng(canvasRef.current);
       setCopyState('copied');
-      setTimeout(() => setCopyState('idle'), 2000);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopyState('idle');
+      }, 2000);
     } catch {
       setCopyState('error');
-      setTimeout(() => setCopyState('idle'), 2500);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopyState('idle');
+      }, 2500);
     }
   };
 
   const handleDownload = async () => {
     if (!canvasRef.current || !selectedRecord) return;
-    await downloadCanvasAsPng(canvasRef.current, selectedRecord, style);
+    if (downloadTimerRef.current !== null) {
+      window.clearTimeout(downloadTimerRef.current);
+      downloadTimerRef.current = null;
+    }
+    try {
+      await downloadCanvasAsPng(canvasRef.current, selectedRecord, style);
+      setDownloadState('idle');
+    } catch {
+      setDownloadState('error');
+      downloadTimerRef.current = window.setTimeout(() => {
+        downloadTimerRef.current = null;
+        setDownloadState('idle');
+      }, 2500);
+    }
   };
 
   const handleDeleteRecord = async (id: string) => {
@@ -366,7 +399,7 @@ export default function App() {
               className="tp-btn tp-btn-secondary"
               onClick={() => void handleDownload()}
             >
-              {t.downloadPng}
+              {downloadState === 'error' ? t.downloadFailed : t.downloadPng}
             </button>
           </div>
 

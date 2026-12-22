@@ -1,5 +1,5 @@
 export interface EditorSubmitEvent {
-  editor: HTMLElement | null;
+  editors: HTMLElement[];
   reason: 'submit-click' | 'submit-shortcut';
 }
 

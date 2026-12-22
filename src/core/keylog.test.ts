@@ -63,5 +63,8 @@ describe('keystroke log aggregation and formatting', () => {
     expect(shouldIgnoreKeyEvent({ key: 'c', ctrlKey: true })).toBe(true);
     expect(shouldIgnoreKeyEvent({ key: 'a' })).toBe(false);
     expect(shouldIgnoreKeyEvent({ key: 'Backspace' })).toBe(false);
+    expect(shouldIgnoreKeyEvent({ key: 'Backspace', metaKey: true })).toBe(false);
+    expect(shouldIgnoreKeyEvent({ key: 'Backspace', altKey: true })).toBe(false);
+    expect(shouldIgnoreKeyEvent({ key: 'Delete', ctrlKey: true })).toBe(false);
   });
 });
