@@ -6,6 +6,21 @@
 - V1 支持 **X（`x.com` / `twitter.com`）** 的主发推框、弹层发推框与评论回复框
 - **MIT 协议开源**，极简权限（仅申请 `storage` 与 X 站点匹配）
 
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/assets/preview-receipt.png" width="340" alt="Typeproof 热敏小票风证明卡示例" />
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/assets/preview-ecg.png" width="400" alt="Typeproof 打字心电图深色版证明卡示例" />
+    </td>
+  </tr>
+  <tr>
+    <td align="center"><strong>热敏小票风</strong><br />暖米白锯齿纸面、脉冲节奏条与手搓印章</td>
+    <td align="center"><strong>打字心电图（深色版）</strong><br />输入/退格波形、最长停顿标注与四栏指标</td>
+  </tr>
+</table>
+
 ## 安装
 
 现阶段暂不上架 Chrome 应用商店，请直接通过 GitHub Releases 手动安装，适用于 Chrome、Edge、Arc、Brave 等 Chromium 内核浏览器：
