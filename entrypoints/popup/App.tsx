@@ -264,7 +264,6 @@ export default function App() {
               }}
             >
               <span className="tp-record-current">
-                {selectedRecord.isLive && <span className="tp-live-dot" />}
                 <span className={`tp-record-tag ${selectedRecord.isLive ? 'live' : ''}`}>
                   {selectedRecord.isLive ? t.liveBadge : selectedRecord.shortId}
                 </span>
@@ -294,8 +293,9 @@ export default function App() {
                       >
                         <div className="tp-history-main">
                           <div className="tp-history-top">
-                            {item.isLive && <span className="tp-live-dot" />}
-                            <span>{item.isLive ? t.liveBadge : item.shortId}</span>
+                            <span className={item.isLive ? 'tp-history-live' : undefined}>
+                              {item.isLive ? t.liveBadge : item.shortId}
+                            </span>
                             <span>·</span>
                             <span>{formatReceiptDate(item.updatedAt)}</span>
                             <span>·</span>
@@ -406,7 +406,7 @@ export default function App() {
           <details className="tp-inspector">
             <summary>
               <span>{t.insTitle}</span>
-              <span className="tp-ins-hint">{t.insHint}</span>
+              <span className="tp-ins-chevron" aria-hidden="true" />
             </summary>
             <div className="tp-ins-body">
               {selectedRecord.log.length === 0 ? (
@@ -432,8 +432,6 @@ export default function App() {
           <div className="tp-empty-desc">{t.emptyDesc}</div>
         </div>
       ) : null}
-
-      <footer className="tp-footer">{t.localPrivacyFooter}</footer>
     </div>
   );
 }

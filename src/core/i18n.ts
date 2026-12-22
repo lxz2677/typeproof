@@ -54,12 +54,10 @@ export interface CopyBundle {
   downloadPng: string;
   downloadFailed: string;
   insTitle: string;
-  insHint: string;
   insEmpty: string;
   emptyTitle: string;
   emptyDesc: string;
   emptyExcerpt: string;
-  localPrivacyFooter: string;
 }
 
 export const COPY: Record<Locale, CopyBundle> = {
@@ -103,17 +101,15 @@ export const COPY: Record<Locale, CopyBundle> = {
     confirmClear: '确认清空？',
     deleteItem: '删除',
     copyPng: '复制图片',
-    copiedToast: '已复制，回 X 框 ⌘V 粘贴',
-    copyFailed: '复制失败，请使用下载',
+    copiedToast: '已复制',
+    copyFailed: '复制失败',
     downloadPng: '下载 PNG',
-    downloadFailed: '下载失败，请重试',
-    insTitle: '本地按键明细（仅自己可见）',
-    insHint: '不会印在导出图上',
-    insEmpty: '暂无按键明细。',
-    emptyTitle: '在 X 开始敲字即可自动记录',
-    emptyDesc: '打开 x.com 任意发推或回复框开始输入，无需发推就能点开这里复制手搓证明卡。',
+    downloadFailed: '下载失败',
+    insTitle: '按键明细',
+    insEmpty: '暂无按键明细',
+    emptyTitle: '暂无记录',
+    emptyDesc: '在 x.com 发推或回复框输入文字即可自动记录。',
     emptyExcerpt: '（等待输入内容……）',
-    localPrivacyFooter: '所有记录仅存本地浏览器，不上传任何内容',
   },
   en: {
     rcBrand: 'KEYSTROKE RECEIPT',
@@ -155,17 +151,15 @@ export const COPY: Record<Locale, CopyBundle> = {
     confirmClear: 'Confirm clear?',
     deleteItem: 'Delete',
     copyPng: 'Copy PNG',
-    copiedToast: 'Copied! Paste into X',
-    copyFailed: 'Copy failed — download instead',
+    copiedToast: 'Copied',
+    copyFailed: 'Copy failed',
     downloadPng: 'Download PNG',
     downloadFailed: 'Download failed',
-    insTitle: 'Local Keystroke Log (Private)',
-    insHint: 'Never printed on PNG',
-    insEmpty: 'No keystrokes recorded yet.',
-    emptyTitle: 'Start typing on X to record',
-    emptyDesc: 'Type in any composer or reply box on x.com — open this popup anytime before or after posting to copy your proof card.',
+    insTitle: 'Keystrokes',
+    insEmpty: 'No keystrokes yet.',
+    emptyTitle: 'No records yet',
+    emptyDesc: 'Type in any post or reply box on x.com to record.',
     emptyExcerpt: '(Waiting for text...)',
-    localPrivacyFooter: 'Stored locally in your browser · Never uploaded',
   },
 };
 
