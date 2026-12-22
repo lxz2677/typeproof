@@ -1,0 +1,185 @@
+name: Release (Chromium)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Verify & Package Chromium ZIP
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Verify tag matches package.json version
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag_version="${GITHUB_REF_NAME#v}"
+          pkg_version="$(node -p "require('./package.json').version")"
+
+          if [[ "$tag_version" == *-* ]]; then
+            tag_base="${tag_version%%-*}"
+            tag_pre="${tag_version#*-}"
+            if [ -z "$tag_pre" ] || { [ "$tag_version" != "$pkg_version" ] && [ "$tag_base" != "$pkg_version" ]; }; then
+              echo "::error::Prerelease tag (${GITHUB_REF_NAME}) does not match package.json version (${pkg_version})."
+              exit 1
+            fi
+            echo "Verified prerelease version: tag=${GITHUB_REF_NAME}, package.json=${pkg_version}"
+          else
+            if [ "$tag_version" != "$pkg_version" ]; then
+              echo "::error::Tag version (${tag_version}, from ${GITHUB_REF_NAME}) does not match package.json version (${pkg_version})."
+              exit 1
+            fi
+            echo "Verified stable release version: ${pkg_version} (tag ${GITHUB_REF_NAME})"
+          fi
+
+      - name: Package Chromium extension ZIP
+        run: pnpm zip
+
+      - name: Verify Chromium ZIP, manifest, and generate SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(.output/*-chrome.zip)
+          if [ "${#zips[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly 1 Chromium ZIP in .output/*-chrome.zip, found ${#zips[@]}"
+            ls -la .output || true
+            exit 1
+          fi
+          zip_file="${zips[0]}"
+          if [ ! -s "$zip_file" ]; then
+            echo "::error::Chromium ZIP is empty: ${zip_file}"
+            exit 1
+          fi
+
+          pkg_version="$(node -p "require('./package.json').version")"
+          expected_manifest_version="${pkg_version%%-*}"
+
+          unzip -p "$zip_file" manifest.json | node -e '
+            const fs = require("node:fs");
+            const expectedVersion = process.argv[1];
+            const manifest = JSON.parse(fs.readFileSync(0, "utf8"));
+            if (manifest.version !== expectedVersion) {
+              console.error(`Expected manifest.version=${expectedVersion}, got ${manifest.version}`);
+              process.exit(1);
+            }
+            const perms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+            if (JSON.stringify(perms) !== JSON.stringify(["storage"])) {
+              console.error(`Unexpected permissions in packaged manifest.json: ${JSON.stringify(perms)}`);
+              process.exit(1);
+            }
+            if (manifest.host_permissions && manifest.host_permissions.length > 0) {
+              console.error(`Unexpected host_permissions in packaged manifest.json: ${JSON.stringify(manifest.host_permissions)}`);
+              process.exit(1);
+            }
+            const matches = (manifest.content_scripts || []).flatMap((c) => c.matches || []).sort();
+            const expectedMatches = ["https://twitter.com/*", "https://x.com/*"];
+            if (JSON.stringify(matches) !== JSON.stringify(expectedMatches)) {
+              console.error(`Unexpected content_scripts matches in packaged manifest.json: ${JSON.stringify(matches)}`);
+              process.exit(1);
+            }
+            console.log(`Verified packaged manifest.json: version=${manifest.version}, permissions=${JSON.stringify(perms)}, matches=${JSON.stringify(matches)}`);
+          ' "$expected_manifest_version"
+
+          (cd .output && sha256sum "$(basename "$zip_file")" > SHA256SUMS.txt)
+          ls -lh "$zip_file" .output/SHA256SUMS.txt
+          cat .output/SHA256SUMS.txt
+
+      - name: Upload Chromium release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: typeproof-chrome-release
+          path: |
+            .output/*-chrome.zip
+            .output/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && 14 || 1 }}
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download Chromium release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: typeproof-chrome-release
+          path: release-assets
+
+      - name: Verify downloaded artifacts and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(release-assets/*-chrome.zip)
+          if [ "${#zips[@]}" -ne 1 ] || [ ! -s "${zips[0]}" ]; then
+            echo "::error::Expected 1 non-empty Chromium ZIP in release-assets/"
+            ls -la release-assets || true
+            exit 1
+          fi
+          if [ ! -s release-assets/SHA256SUMS.txt ]; then
+            echo "::error::Missing or empty release-assets/SHA256SUMS.txt"
+            exit 1
+          fi
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          ls -lh "${zips[0]}" release-assets/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(release-assets/*-chrome.zip)
+          if [ "${#zips[@]}" -ne 1 ]; then
+            echo "::error::Expected 1 Chromium ZIP in release-assets/, found ${#zips[@]}"
+            exit 1
+          fi
+          extra_args=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            extra_args+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            ${extra_args[@]+"${extra_args[@]}"} \
+            "${zips[0]}" \
+            release-assets/SHA256SUMS.txt

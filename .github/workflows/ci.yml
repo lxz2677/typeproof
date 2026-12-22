@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Typecheck, Test, Build & ZIP (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Build Chromium extension
+        run: pnpm build
+
+      - name: Package & verify Chromium ZIP and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm zip
+          shopt -s nullglob
+          zips=(.output/*-chrome.zip)
+          if [ "${#zips[@]}" -ne 1 ] || [ ! -s "${zips[0]}" ]; then
+            echo "::error::Expected 1 non-empty Chromium ZIP in .output/*-chrome.zip"
+            ls -la .output || true
+            exit 1
+          fi
+          unzip -p "${zips[0]}" manifest.json | node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync(0, "utf8"));
+            const perms = Array.isArray(manifest.permissions) ? manifest.permissions : [];
+            if (JSON.stringify(perms) !== JSON.stringify(["storage"])) {
+              console.error(`Unexpected permissions in manifest.json: ${JSON.stringify(perms)}`);
+              process.exit(1);
+            }
+            if (manifest.host_permissions && manifest.host_permissions.length > 0) {
+              console.error(`Unexpected host_permissions in manifest.json: ${JSON.stringify(manifest.host_permissions)}`);
+              process.exit(1);
+            }
+            const matches = (manifest.content_scripts || []).flatMap((c) => c.matches || []).sort();
+            const expectedMatches = ["https://twitter.com/*", "https://x.com/*"];
+            if (JSON.stringify(matches) !== JSON.stringify(expectedMatches)) {
+              console.error(`Unexpected content_scripts matches: ${JSON.stringify(matches)}`);
+              process.exit(1);
+            }
+            console.log(`Verified manifest.json: v${manifest.version}, permissions=${JSON.stringify(perms)}, matches=${JSON.stringify(matches)}`);
+          '
