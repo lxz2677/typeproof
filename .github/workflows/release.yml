@@ -67,7 +67,7 @@ jobs:
       - name: Package Chromium extension ZIP
         run: pnpm zip
 
-      - name: Verify Chromium ZIP, manifest, and generate SHA256SUMS
+      - name: Verify Chromium ZIP, manifest, and stage release artifacts
         shell: bash
         run: |
           set -euo pipefail
@@ -113,17 +113,21 @@ jobs:
             console.log(`Verified packaged manifest.json: version=${manifest.version}, permissions=${JSON.stringify(perms)}, matches=${JSON.stringify(matches)}`);
           ' "$expected_manifest_version"
 
-          (cd .output && sha256sum "$(basename "$zip_file")" > SHA256SUMS.txt)
-          ls -lh "$zip_file" .output/SHA256SUMS.txt
-          cat .output/SHA256SUMS.txt
+          zip_name="$(basename "$zip_file")"
+          rm -rf release-artifacts
+          mkdir -p release-artifacts
+          cp "$zip_file" "release-artifacts/${zip_name}"
+          (cd release-artifacts && sha256sum "$zip_name" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          ls -lh "release-artifacts/${zip_name}" release-artifacts/SHA256SUMS.txt
+          cat release-artifacts/SHA256SUMS.txt
 
       - name: Upload Chromium release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: typeproof-chrome-release
           path: |
-            .output/*-chrome.zip
-            .output/SHA256SUMS.txt
+            release-artifacts/*-chrome.zip
+            release-artifacts/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'workflow_dispatch' && 14 || 1 }}
 
